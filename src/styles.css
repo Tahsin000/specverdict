@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #060a08;
+  --sidebar: #090f0c;
+  --card: #0e1612;
+  --raised: #14201a;
+  --line: #1b2b23;
+  --line-strong: #284235;
+  --brand: #1ce07b;
+  --brand-hover: #16c46a;
+  --on-brand: #04150b;
+  --tint: rgba(28, 224, 123, 0.1);
+  --tint-line: rgba(28, 224, 123, 0.24);
+  --text: #f2f7f4;
+  --soft: #9baea4;
+  --muted: #63776c;
+  --pass: #1ce07b;
+  --warning: #f59e0b;
+  --critical: #ef4444;
+  --info: #38bdf8;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --canvas: #f5f8f6;
+  --sidebar: #edf3ef;
+  --card: #ffffff;
+  --raised: #f0f6f2;
+  --line: #d8e3dc;
+  --line-strong: #b4c7bb;
+  --brand: #0b9e52;
+  --brand-hover: #088443;
+  --on-brand: #ffffff;
+  --tint: rgba(11, 158, 82, 0.1);
+  --tint-line: rgba(11, 158, 82, 0.24);
+  --text: #0a1610;
+  --soft: #465b50;
+  --muted: #6d8276;
+  --pass: #0b9e52;
+  --warning: #d97706;
+  --critical: #dc2626;
+  --info: #0284c7;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-on-brand: var(--on-brand);
+  --color-tint: var(--tint);
+  --color-tint-line: var(--tint-line);
+  --color-text: var(--text);
+  --color-soft: var(--soft);
+  --color-muted: var(--muted);
+  --color-pass: var(--pass);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-info: var(--info);
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--canvas);
+    color: var(--text);
+    font-size: 14px;
+    user-select: none;
+  }
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

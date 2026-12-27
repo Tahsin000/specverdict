@@ -7,10 +7,10 @@
 SpecVerdict is a portable Windows tool for checking a used or refurbished laptop before you buy it. It reads the hardware, guides you through hands-on tests and gives one verdict: **Recommended**, **Negotiate** or **Avoid**. There is nothing to install.
 
 <p>
-  <a href="https://github.com/Tahsin000/specverdict/releases/latest/download/SpecVerdict.exe"><img src="docs/images/download.svg" alt="Download SpecVerdict.exe" height="56"></a>
+  <a href="https://github.com/Tahsin000/specverdict/raw/main/download/SpecVerdict.exe"><img src="docs/images/download.svg" alt="Download SpecVerdict.exe (beta)" height="38"></a>
 </p>
 
-One file, about 4 MB, for 64-bit Windows 10 and 11.
+Beta version. One file, about 4 MB, for 64-bit Windows 10 and 11.
 
 [Features](#features) | [How to use it](#how-to-use-it) | [How the verdict works](#how-the-verdict-works) | [Limits](#what-it-cannot-tell-you) | [Privacy](#what-it-leaves-behind) | [Download](#download) | [Build](#build-from-source)
 
@@ -115,9 +115,11 @@ WebView2 needs a working folder, so the program creates `SpecVerdict-<number>` i
 
 ## Download
 
-**[Download SpecVerdict.exe](https://github.com/Tahsin000/specverdict/releases/latest/download/SpecVerdict.exe)** (latest version, about 4 MB)
+**[Download SpecVerdict.exe (beta)](https://github.com/Tahsin000/specverdict/raw/main/download/SpecVerdict.exe)**, about 4 MB
 
-Older versions and release notes are on the [Releases page](https://github.com/Tahsin000/specverdict/releases).
+> **This is a beta version.** Battery readings and Administrator mode still need testing on real laptops. If a reading looks wrong, please [open an issue](https://github.com/Tahsin000/specverdict/issues) with the laptop model.
+
+The file is also in the [`download`](download) folder of this repository.
 
 - **Requirements:** 64-bit Windows 10 or 11 and the Microsoft Edge WebView2 Runtime. Windows 11 includes it. If it is missing, SpecVerdict says so and stops.
 - **SmartScreen:** the program is not code-signed, so Windows may show a warning on first start. To continue, choose **More info**, then **Run anyway**.
@@ -131,7 +133,7 @@ npm install
 npm run release
 ```
 
-The result is `src-tauri/target/release/SpecVerdict.exe`. If the linker is not found, run the commands in the "x64 Native Tools Command Prompt for VS 2022".
+The finished program is copied to `download/SpecVerdict.exe`. If the linker is not found, run the commands in the "x64 Native Tools Command Prompt for VS 2022".
 
 For development, use `npm run tauri dev`. Run the Rust tests with `cargo test` in `src-tauri`.
 

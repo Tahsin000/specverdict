@@ -12,9 +12,15 @@ const ROWS: Key[][] = [
   [["ShiftLeft", "Shift", 2.25], ...letters("ZXCVBNM"), ["Comma", ","], ["Period", "."], ["Slash", "/"], ["ShiftRight", "Shift", 2.75]],
   [["ControlLeft", "Ctrl", 1.25], ["AltLeft", "Alt", 1.25], ["Space", "Space", 6], ["AltRight", "Alt", 1.25], ["ControlRight", "Ctrl", 1.25], ["ArrowLeft", "Left"], ["ArrowUp", "Up"], ["ArrowDown", "Down"], ["ArrowRight", "Right"]],
 ];
-const EXPECTED = ROWS.flat().map(([code]) => code);
+const MAC_LABELS: Record<string, string> = { Backspace: "Delete", Enter: "Return", AltLeft: "Option", AltRight: "Option", ControlLeft: "Control" };
+// Mac laptops have no separate Delete key and no right Control key.
+const MAC_ROWS = ROWS.map((row) =>
+  row.filter(([code]) => code !== "Delete" && code !== "ControlRight").map(([code, label, width]): Key => [code, MAC_LABELS[code] ?? label, width]),
+);
 
-export default function KeyboardTest() {
+export default function KeyboardTest({ mac }: { mac: boolean }) {
+  const rows = mac ? MAC_ROWS : ROWS;
+  const expected = rows.flat().map(([code]) => code);
   const [active, setActive] = useState(false);
   const [down, setDown] = useState<ReadonlySet<string>>(new Set());
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
@@ -41,7 +47,7 @@ export default function KeyboardTest() {
     };
   }, [active]);
 
-  const extra = [...seen].filter((c) => c && !EXPECTED.includes(c));
+  const extra = [...seen].filter((c) => c && !expected.includes(c));
   return (
     <>
       <div className="mb-4 flex items-center gap-2.5">
@@ -57,11 +63,11 @@ export default function KeyboardTest() {
         </Button>
         <Button disabled={seen.size === 0} onClick={() => setSeen(new Set())}>Reset</Button>
         <span className="font-mono text-[13px] text-soft">
-          {EXPECTED.filter((c) => seen.has(c)).length} of {EXPECTED.length} keys
+          {expected.filter((c) => seen.has(c)).length} of {expected.length} keys
         </span>
       </div>
       <div className="flex flex-col gap-1.5" aria-hidden>
-        {ROWS.map((row, i) => (
+        {rows.map((row, i) => (
           <div key={i} className="flex gap-1.5">
             {row.map(([code, label, width = 1]) => (
               <div
@@ -78,7 +84,7 @@ export default function KeyboardTest() {
         ))}
       </div>
       {extra.length > 0 && <p className="mt-3 font-mono text-[12px] text-soft">Also working: {extra.join(", ")}</p>}
-      <p className="mt-3 text-[13px] text-soft">The layout shown is US. Labels can differ, positions match. The Windows and Fn keys cannot be shown reliably: test them by hand.</p>
+      <p className="mt-3 text-[13px] text-soft">The layout shown is US. Labels can differ, positions match. {mac ? "The Command, Fn and Touch ID keys" : "The Windows and Fn keys"} cannot be shown reliably: test them by hand.</p>
     </>
   );
 }

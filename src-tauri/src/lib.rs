@@ -1,8 +1,12 @@
+mod command;
+mod elevation;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod mac;
 mod model;
 mod report;
 mod scan;
 mod verdict;
-mod windows;
 mod workspace;
 
 use model::{Scan, TestResult};
@@ -47,21 +51,31 @@ async fn report_html(tests: Vec<TestResult>, session: State<'_, Session>) -> Res
     Ok(report::html(scan, &verdict::evaluate(scan, &tests), &tests))
 }
 
-/// Saves the report and returns its full path. Without a folder it goes beside the program.
+/// Saves the report and returns its full path. Without a folder it goes to the default one.
 #[tauri::command]
 async fn save_report(
     format: report::Format,
     folder: Option<PathBuf>,
     tests: Vec<TestResult>,
+    app: AppHandle,
     session: State<'_, Session>,
 ) -> Result<PathBuf, String> {
     let guard = session.scan.lock().await;
     let scan = guard.as_ref().ok_or(NO_SCAN)?;
-    let folder = folder.map_or_else(program_folder, Ok)?;
+    let folder = folder.map_or_else(|| report_folder(&app), Ok)?;
     report::save(format, &folder, scan, &verdict::evaluate(scan, &tests), &tests)
 }
 
-fn program_folder() -> Result<PathBuf, String> {
+/// Beside the program on Windows, so reports stay on the USB drive. A Mac app cannot write
+/// into its own bundle, and macOS may run it from a hidden read-only copy, so Downloads it is.
+#[cfg(target_os = "macos")]
+fn report_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    app.path().download_dir().map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn report_folder(_app: &AppHandle) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     exe.parent()
         .map(PathBuf::from)
@@ -69,18 +83,24 @@ fn program_folder() -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn default_folder() -> Result<PathBuf, String> {
-    program_folder()
+fn default_folder(app: AppHandle) -> Result<PathBuf, String> {
+    report_folder(&app)
+}
+
+#[derive(serde::Serialize)]
+struct Host {
+    platform: model::Platform,
+    elevated: bool,
 }
 
 #[tauri::command]
-fn is_elevated() -> bool {
-    windows::is_elevated()
+fn host() -> Host {
+    Host { platform: model::Platform::current(), elevated: elevation::is_elevated() }
 }
 
 #[tauri::command]
 async fn restart_elevated(app: AppHandle) -> Result<(), String> {
-    tokio::task::spawn_blocking(windows::relaunch_elevated)
+    tokio::task::spawn_blocking(elevation::relaunch_elevated)
         .await
         .map_err(|e| e.to_string())??;
     app.exit(0);
@@ -89,7 +109,7 @@ async fn restart_elevated(app: AppHandle) -> Result<(), String> {
 
 pub fn run() {
     if tauri::webview_version().is_err() {
-        windows::show_error(
+        elevation::show_error(
             "SpecVerdict needs the Microsoft Edge WebView2 Runtime, which is missing on this laptop.\n\n\
              Install it from Microsoft (search for: WebView2 Evergreen Runtime), then start SpecVerdict again.",
         );
@@ -109,7 +129,7 @@ pub fn run() {
             report_html,
             save_report,
             default_folder,
-            is_elevated,
+            host,
             restart_elevated
         ])
         .setup(move |app| {
@@ -121,6 +141,8 @@ pub fn run() {
                 .theme(Some(Theme::Dark))
                 .background_color(tauri::window::Color(6, 10, 8, 255))
                 .data_directory(webview_folder)
+                // WebKit ignores the folder above. This keeps its data in memory instead.
+                .incognito(cfg!(target_os = "macos"))
                 .build()?;
             Ok(())
         })
@@ -130,7 +152,7 @@ pub fn run() {
         Ok(app) => {
             app.run_return(|_, _| {});
         }
-        Err(e) => windows::show_error(&format!("SpecVerdict could not start.\n\n{e}")),
+        Err(e) => elevation::show_error(&format!("SpecVerdict could not start.\n\n{e}")),
     }
     workspace::remove(&folder, Duration::from_secs(8));
 }

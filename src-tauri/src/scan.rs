@@ -1,105 +1,85 @@
-//! Runs the probe scripts in hidden PowerShell processes, in parallel, each with a time limit.
-use crate::model::{Probe, Scan};
-use serde::de::DeserializeOwned;
-use std::io::Read;
-use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+//! Runs the six probes in parallel. Each one always returns, with a reason for anything it could not read.
+#[cfg(target_os = "macos")]
+use crate::mac as probes;
+use crate::model::{Platform, Probe, Scan};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const PRELUDE: &str = include_str!("../probes/prelude.ps1");
 pub const PROBE_COUNT: u32 = 6;
 
-fn run_powershell(script: &str, limit: Duration) -> Result<String, String> {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let mut child = Command::new(format!(
-        r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
-    ))
-    .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
-    .arg(format!("{PRELUDE}\n{script}"))
-    .creation_flags(CREATE_NO_WINDOW)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|e| format!("Could not start Windows PowerShell: {e}"))?;
+/// On Windows every probe is a PowerShell script.
+#[cfg(windows)]
+mod windows_probes {
+    use crate::command;
+    use crate::model::*;
+    use serde::de::DeserializeOwned;
+    use std::process::Command;
+    use std::time::Duration;
 
-    // Drain both pipes on threads so a full pipe cannot stall the script.
-    fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            bytes
-        })
+    fn read<T: Probe + DeserializeOwned>(script: &str, seconds: u64) -> T {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let mut powershell = Command::new(format!(r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"));
+        powershell
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"])
+            .arg(format!("{}\n{script}", include_str!("../probes/prelude.ps1")));
+        command::run(&mut powershell, Duration::from_secs(seconds))
+            .and_then(|json| serde_json::from_str(&json).map_err(|e| format!("Unreadable answer from Windows: {e}")))
+            .unwrap_or_else(|reason| T::all_missing(&reason))
     }
-    let out = drain(child.stdout.take().ok_or("No output pipe")?);
-    let err = drain(child.stderr.take().ok_or("No error pipe")?);
 
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("No answer within {} seconds", limit.as_secs()));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(format!("Lost the query process: {e}")),
-        }
+    pub fn system() -> SystemInfo {
+        read(include_str!("../probes/system.ps1"), 40)
     }
-    let out = String::from_utf8_lossy(&out.join().unwrap_or_default()).trim().to_string();
-    if out.is_empty() {
-        let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).trim().to_string();
-        let line = err.lines().next().unwrap_or("no output").to_string();
-        return Err(format!("Windows PowerShell failed: {line}"));
+    pub fn graphics() -> Graphics {
+        read(include_str!("../probes/graphics.ps1"), 40)
     }
-    Ok(out)
+    pub fn storage() -> Storage {
+        read(include_str!("../probes/storage.ps1"), 40)
+    }
+    pub fn power() -> Power {
+        read(include_str!("../probes/battery.ps1"), 40)
+    }
+    pub fn security() -> Security {
+        read(include_str!("../probes/security.ps1"), 60)
+    }
+    pub fn devices() -> Devices {
+        read(include_str!("../probes/devices.ps1"), 40)
+    }
 }
-
-fn read_probe<T: Probe + DeserializeOwned>(script: &str, limit: Duration) -> T {
-    run_powershell(script, limit)
-        .and_then(|json| serde_json::from_str(&json).map_err(|e| format!("Unreadable answer from Windows: {e}")))
-        .unwrap_or_else(|reason| T::all_missing(&reason))
-}
+#[cfg(windows)]
+use windows_probes as probes;
 
 pub async fn run(on_progress: impl Fn(u32) + Send + Sync + 'static) -> Scan {
     let done = Arc::new(AtomicU32::new(0));
     let notify = Arc::new(on_progress);
 
-    async fn probe<T, F>(script: &'static str, seconds: u64, done: Arc<AtomicU32>, notify: Arc<F>) -> T
+    async fn probe<T, F>(read: fn() -> T, done: Arc<AtomicU32>, notify: Arc<F>) -> T
     where
-        T: Probe + DeserializeOwned + Send + 'static,
+        T: Probe + Send + 'static,
         F: Fn(u32) + Send + Sync + 'static,
     {
-        let result = tokio::task::spawn_blocking(move || read_probe(script, Duration::from_secs(seconds)))
+        let result = tokio::task::spawn_blocking(read)
             .await
             .unwrap_or_else(|_| T::all_missing("The query stopped unexpectedly"));
         notify(done.fetch_add(1, Ordering::SeqCst) + 1);
         result
     }
-    macro_rules! start {
-        ($file:literal, $seconds:literal) => {
-            probe(include_str!(concat!("../probes/", $file, ".ps1")), $seconds, done.clone(), notify.clone())
-        };
-    }
 
     let (system, graphics, storage, power, security, devices) = tokio::join!(
-        start!("system", 40),
-        start!("graphics", 40),
-        start!("storage", 40),
-        start!("battery", 40),
-        start!("security", 60),
-        start!("devices", 40),
+        probe(probes::system, done.clone(), notify.clone()),
+        probe(probes::graphics, done.clone(), notify.clone()),
+        probe(probes::storage, done.clone(), notify.clone()),
+        probe(probes::power, done.clone(), notify.clone()),
+        probe(probes::security, done.clone(), notify.clone()),
+        probe(probes::devices, done.clone(), notify.clone()),
     );
 
     let mut live = sysinfo::System::new();
     live.refresh_memory();
     Scan {
+        platform: Platform::current(),
         scanned_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-        elevated: crate::windows::is_elevated(),
+        elevated: crate::elevation::is_elevated(),
         total_memory_bytes: live.total_memory(),
         uptime_seconds: sysinfo::System::uptime(),
         system,

@@ -24,6 +24,35 @@ impl<T> Reading<T> {
     }
 }
 
+/// Reason for readings that make no sense on the current system. The verdict skips them.
+pub const NOT_APPLICABLE: &str = "Does not apply to this computer";
+
+impl<T> Default for Reading<T> {
+    fn default() -> Self {
+        Self::missing(NOT_APPLICABLE)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Windows,
+    Mac,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") { Self::Mac } else { Self::Windows }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Windows => "Windows",
+            Self::Mac => "macOS",
+        }
+    }
+}
+
 /// A group of readings produced by one probe script.
 pub trait Probe: Sized {
     fn all_missing(reason: &str) -> Self;
@@ -33,7 +62,7 @@ macro_rules! probe {
     ($name:ident { $($field:ident : $kind:ty),* $(,)? }) => {
         #[derive(Debug, Clone, Serialize, Deserialize)]
         #[serde(rename_all = "camelCase")]
-        pub struct $name { $(pub $field: Reading<$kind>),* }
+        pub struct $name { $(#[serde(default)] pub $field: Reading<$kind>),* }
 
         impl Probe for $name {
             fn all_missing(reason: &str) -> Self {
@@ -62,7 +91,7 @@ record!(MemoryModule {
     manufacturer: Option<String>, part: Option<String>,
 });
 record!(Adapter {
-    name: String, vram_bytes: Option<u64>, driver: String, driver_date: Option<String>,
+    name: String, vram_bytes: Option<u64>, driver: Option<String>, driver_date: Option<String>,
     width: Option<u32>, height: Option<u32>, refresh_hz: Option<u32>,
 });
 record!(Display { name: Option<String>, built_in: bool, inches: Option<f64>, width: Option<u32>, height: Option<u32> });
@@ -76,7 +105,7 @@ record!(Disk {
 });
 record!(Battery {
     name: Option<String>, manufacturer: Option<String>, chemistry: Option<String>,
-    design_mwh: u64, full_mwh: u64, cycles: u64,
+    design: u64, full: u64, unit: String, cycles: u64, condition: Option<String>,
 });
 record!(Charge { percent: u32, on_mains: bool });
 record!(Tpm { present: bool, version: Option<String> });
@@ -92,10 +121,14 @@ probe!(SystemInfo {
 probe!(Graphics { adapters: Vec<Adapter>, displays: Vec<Display> });
 probe!(Storage { disks: Vec<Disk>, smart_prediction: Prediction });
 probe!(Power { batteries: Vec<Battery>, charge: Charge });
-probe!(Security { tpm: Tpm, secure_boot: bool, activated: bool, bitlocker: String, ownership: Ownership });
+probe!(Security {
+    tpm: Tpm, secure_boot: bool, activated: bool, encryption: String, ownership: Ownership,
+    activation_lock: bool, system_integrity: bool,
+});
 probe!(Devices { faults: Vec<Fault>, network: Vec<NetworkAdapter>, peripherals: Vec<Peripheral>, temperature_c: f64 });
 
 record!(Scan {
+    platform: Platform,
     scanned_at: String, elevated: bool, total_memory_bytes: u64, uptime_seconds: u64,
     system: SystemInfo, graphics: Graphics, storage: Storage, power: Power,
     security: Security, devices: Devices,

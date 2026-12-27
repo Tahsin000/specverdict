@@ -5,22 +5,23 @@ import { Braces, FileCode, FileText, FolderOpen, Printer } from "lucide-react";
 import { api, type TestResult, type Verdict } from "../api";
 import { Button, Card, ErrorText, message } from "../ui/parts";
 
-/** Prints the saved-report layout from a hidden frame, so the app itself never shows on paper. */
+/**
+ * Prints the saved-report layout. It sits in a shadow root so its styles and the app styles stay apart,
+ * and styles.css swaps it in for the app on paper. Mac web views can only print the main page, not a frame.
+ */
 function printReport(html: string) {
-  document.getElementById("print-frame")?.remove();
-  const frame = document.createElement("iframe");
-  frame.id = "print-frame";
-  frame.title = "Report";
-  frame.className = "fixed size-0 border-0";
-  frame.srcdoc = html;
-  frame.onload = () => {
-    frame.contentWindow?.focus();
-    frame.contentWindow?.print();
-  };
-  document.body.append(frame);
+  document.getElementById("print-report")?.remove();
+  const report = new DOMParser().parseFromString(html, "text/html");
+  const host = document.createElement("div");
+  host.id = "print-report";
+  const style = document.createElement("style");
+  style.textContent = (report.querySelector("style")?.textContent ?? "").replaceAll("body {", ":host {");
+  host.attachShadow({ mode: "open" }).append(style, ...report.body.childNodes);
+  document.body.append(host);
+  window.print();
 }
 
-export default function Reports({ verdict, tests }: { verdict: Verdict; tests: TestResult[] }) {
+export default function Reports({ verdict, tests, mac }: { verdict: Verdict; tests: TestResult[]; mac: boolean }) {
   const [beside, setBeside] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -56,7 +57,7 @@ export default function Reports({ verdict, tests }: { verdict: Verdict; tests: T
         </p>
         <div className="mt-4 flex items-center gap-3 rounded-lg border border-line bg-raised p-3">
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] text-soft">{folder ? "Folder" : "Folder: beside SpecVerdict.exe"}</p>
+            <p className="text-[12px] text-soft">{folder ? "Folder" : mac ? "Folder: Downloads" : "Folder: beside SpecVerdict.exe"}</p>
             <p className="font-mono text-[13px] break-all select-text">{folder ?? beside}</p>
           </div>
           <Button onClick={choose}>

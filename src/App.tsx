@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Check, ClipboardList, Copy, Cpu, FileText, Gauge, Moon, RefreshCw, ShieldAlert, ShieldCheck, Sun } from "lucide-react";
-import { api, modelName, type Scan, type TestResult, type Verdict } from "./api";
+import { api, modelName, type Host, type Scan, type TestResult, type Verdict } from "./api";
 import { Button, ErrorText, message } from "./ui/parts";
 import Overview from "./pages/Overview";
 import Specs from "./pages/Specs";
@@ -23,7 +23,7 @@ export default function App() {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [tests, setTests] = useState<TestResult[]>(emptyResults);
   const [progress, setProgress] = useState<number | null>(null);
-  const [elevated, setElevated] = useState<boolean | null>(null);
+  const [host, setHost] = useState<Host | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [light, setLight] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -45,7 +45,7 @@ export default function App() {
     const stop = listen<[number, number]>("scan-progress", ({ payload: [done, total] }) => setProgress(done / total));
     if (!started.current) {
       started.current = true;
-      api.isElevated().then(setElevated, (e) => setError(message(e)));
+      api.host().then(setHost, (e) => setError(message(e)));
       void runScan();
     }
     return () => void stop.then((off) => off());
@@ -111,13 +111,13 @@ export default function App() {
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-2">
-          {elevated !== null && (
+          {host?.platform === "windows" && (
             <div className="rounded-lg border border-line p-3">
               <p className="flex items-center gap-2 text-[13px]">
-                {elevated ? <ShieldCheck size={15} strokeWidth={1.6} className="text-pass" /> : <ShieldAlert size={15} strokeWidth={1.6} className="text-warning" />}
-                {elevated ? "Administrator" : "Standard User"}
+                {host.elevated ? <ShieldCheck size={15} strokeWidth={1.6} className="text-pass" /> : <ShieldAlert size={15} strokeWidth={1.6} className="text-warning" />}
+                {host.elevated ? "Administrator" : "Standard User"}
               </p>
-              {!elevated && (
+              {!host.elevated && (
                 <>
                   <p className="mt-1.5 text-[12px] leading-snug text-soft">Drive wear and hours need Administrator. Restarting clears test results.</p>
                   <Button className="mt-2.5 w-full" onClick={elevate}>
@@ -171,7 +171,7 @@ export default function App() {
             </div>
           )}
           {page === "tests" ? (
-            <Tests results={tests} onChange={setTests} />
+            <Tests results={tests} onChange={setTests} mac={host?.platform === "mac"} />
           ) : !scan || !verdict ? (
             <p className="pt-24 text-center text-soft">{progress === null ? "Run a scan to see results." : "Reading hardware. This usually takes a few seconds."}</p>
           ) : page === "overview" ? (
@@ -179,7 +179,7 @@ export default function App() {
           ) : page === "specs" ? (
             <Specs scan={scan} />
           ) : (
-            <Reports verdict={verdict} tests={tests} />
+            <Reports verdict={verdict} tests={tests} mac={scan.platform === "mac"} />
           )}
         </main>
       </div>

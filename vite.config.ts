@@ -8,6 +8,6 @@ export default defineConfig({
   clearScreen: false,
   // Tauri expects this exact port.
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  // WebView2 is always current Chromium.
-  build: { target: "chrome120" },
+  // WebView2 is always current Chromium. macOS 13 comes with Safari 16.
+  build: { target: ["chrome120", "safari16.1"] },
 });

@@ -13,7 +13,7 @@ interface TestInfo {
   id: string;
   title: string;
   icon: LucideIcon;
-  tool?: ComponentType;
+  tool?: ComponentType<{ mac: boolean }>;
   steps: string[];
 }
 
@@ -26,7 +26,7 @@ const TESTS: TestInfo[] = [
   { id: "microphone", title: "Microphone", icon: Mic, tool: MicrophoneTest, steps: ["Speak normally. The bar should move, and the playback should be clear."] },
   { id: "webcam", title: "Webcam", icon: Camera, tool: WebcamTest, steps: ["Check that the picture is sharp. Open the privacy shutter first, if there is one."] },
   { id: "ports", title: "Ports", icon: Plug, steps: ["Plug a USB drive into every USB port, including USB-C.", "Test HDMI and the headphone jack.", "Move each plug gently. The connection should hold."] },
-  { id: "charging", title: "Charging", icon: Zap, steps: ["Connect the charger. Windows should show that the battery is charging.", "Move the plug gently. Charging should not stop.", "Unplug it. The laptop should stay on."] },
+  { id: "charging", title: "Charging", icon: Zap, steps: ["Connect the charger. The battery icon should show that it is charging.", "Move the plug gently. Charging should not stop.", "Unplug it. The laptop should stay on."] },
   { id: "hinges", title: "Hinges and lid", icon: Laptop, steps: ["Open and close the lid slowly. It should not creak, wobble or drop.", "The picture should not flicker while the lid moves."] },
   { id: "body", title: "Body and screws", icon: Wrench, steps: ["Look for cracks, dents, missing screws and marks from opening the case.", "Set it on a flat table. If it rocks or the touchpad bulges, the battery may be swollen."] },
   { id: "wireless", title: "Wi-Fi and Bluetooth", icon: Wifi, steps: ["Connect to Wi-Fi, for example a phone hotspot, and open a website.", "Turn on Bluetooth and check that it finds a nearby device."] },
@@ -34,7 +34,7 @@ const TESTS: TestInfo[] = [
 
 export const emptyResults = (): TestResult[] => TESTS.map(({ id }) => ({ id, outcome: null, note: "" }));
 
-export default function Tests({ results, onChange }: { results: TestResult[]; onChange: (results: TestResult[]) => void }) {
+export default function Tests({ results, onChange, mac }: { results: TestResult[]; onChange: (results: TestResult[]) => void; mac: boolean }) {
   const [selected, setSelected] = useState(0);
   const test = TESTS[selected];
   const result = results[selected];
@@ -72,7 +72,7 @@ export default function Tests({ results, onChange }: { results: TestResult[]; on
             <li key={s}>{s}</li>
           ))}
         </ul>
-        {Tool && <Tool key={test.id} />}
+        {Tool && <Tool key={test.id} mac={mac} />}
         <div className="mt-5 flex items-center gap-2.5 border-t border-line pt-4">
           <Button kind={result.outcome === "pass" ? "on" : "plain"} aria-pressed={result.outcome === "pass"} onClick={() => mark("pass")}>
             Pass

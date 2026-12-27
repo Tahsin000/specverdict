@@ -1,0 +1,67 @@
+# Builds the Mac app on a GitHub Mac and saves it as download/SpecVerdict.dmg.
+# Start it by hand from the Actions tab. Changes to this file also start it.
+name: Build Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/macos.yml]
+
+permissions:
+  contents: write
+
+concurrency: macos-build
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - run: npm run build
+
+      - name: Test, with live readings from this Mac
+        working-directory: src-tauri
+        run: cargo test --lib -- --nocapture
+
+      - name: Build for Apple silicon and Intel
+        run: npm run tauri -- build --target universal-apple-darwin
+
+      - name: Check the disk image
+        run: |
+          set -euo pipefail
+          mkdir -p download
+          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg download/SpecVerdict.dmg
+          hdiutil attach download/SpecVerdict.dmg -nobrowse -readonly -mountpoint /tmp/sv
+          app=/tmp/sv/SpecVerdict.app
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/SpecVerdict" -verify_arch arm64 x86_64
+          icon=$(/usr/libexec/PlistBuddy -c "Print CFBundleIconFile" "$app/Contents/Info.plist")
+          cmp "$app/Contents/Resources/${icon%.icns}.icns" src-tauri/icons/icon.icns
+          /usr/libexec/PlistBuddy -c "Print NSCameraUsageDescription" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print NSMicrophoneUsageDescription" "$app/Contents/Info.plist"
+          # The app must start and stay open.
+          "$app/Contents/MacOS/SpecVerdict" & pid=$!
+          sleep 15
+          kill -0 "$pid"
+          kill "$pid"
+          sleep 2
+          hdiutil detach /tmp/sv -force
+          ls -lh download
+
+      - name: Save to the download folder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add download/SpecVerdict.dmg
+          git commit -m "build: update the Mac beta"
+          git pull --rebase
+          git push

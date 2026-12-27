@@ -91,6 +91,30 @@
   }
 }
 
+#print-report {
+  display: none;
+}
+/* Without these two rules the dark window color fills the page margins. */
+@page {
+  background: #fff;
+}
+@media print {
+  :root {
+    color-scheme: light !important;
+  }
+  html,
+  body {
+    height: auto;
+    background: #fff;
+  }
+  #root {
+    display: none;
+  }
+  #print-report {
+    display: block;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

@@ -23,12 +23,15 @@ export interface Battery {
   name: Text;
   manufacturer: Text;
   chemistry: Text;
-  designMwh: number;
-  fullMwh: number;
+  design: number;
+  full: number;
+  unit: string;
   cycles: number;
+  condition: Text;
 }
 
 export interface Scan {
+  platform: "windows" | "mac";
   scannedAt: string;
   elevated: boolean;
   totalMemoryBytes: number;
@@ -47,7 +50,7 @@ export interface Scan {
   };
   graphics: {
     adapters: Reading<
-      { name: string; vramBytes: number | null; driver: string; driverDate: Text; refreshHz: number | null }[]
+      { name: string; vramBytes: number | null; driver: Text; driverDate: Text; refreshHz: number | null }[]
     >;
     displays: Reading<
       { name: Text; builtIn: boolean; inches: number | null; width: number | null; height: number | null }[]
@@ -59,7 +62,9 @@ export interface Scan {
     tpm: Reading<{ present: boolean; version: Text }>;
     secureBoot: Reading<boolean>;
     activated: Reading<boolean>;
-    bitlocker: Reading<string>;
+    encryption: Reading<string>;
+    activationLock: Reading<boolean>;
+    systemIntegrity: Reading<boolean>;
     ownership: Reading<{ signs: string[]; workAccount: boolean }>;
   };
   devices: {
@@ -94,6 +99,14 @@ export interface TestResult {
   note: string;
 }
 
+export interface Host {
+  platform: "windows" | "mac";
+  elevated: boolean;
+}
+
+/** Same text as NOT_APPLICABLE in src-tauri/src/model.rs. */
+export const NOT_APPLICABLE = "Does not apply to this computer";
+
 export const api = {
   scan: () => invoke<Scan>("run_scan"),
   evaluate: (tests: TestResult[]) => invoke<Verdict>("evaluate", { tests }),
@@ -101,7 +114,7 @@ export const api = {
   saveReport: (format: "html" | "json", folder: string | null, tests: TestResult[]) =>
     invoke<string>("save_report", { format, folder, tests }),
   defaultFolder: () => invoke<string>("default_folder"),
-  isElevated: () => invoke<boolean>("is_elevated"),
+  host: () => invoke<Host>("host"),
   restartElevated: () => invoke<void>("restart_elevated"),
 };
 

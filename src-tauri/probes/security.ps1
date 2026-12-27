@@ -15,7 +15,7 @@ Write-Result @{
     $l = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -Property LicenseStatus)
     [bool]($l | Where-Object { $_.LicenseStatus -eq 1 })
   }
-  bitlocker = Read-One {
+  encryption = Read-One {
     $code = (New-Object -ComObject Shell.Application).NameSpace($env:SystemDrive).Self.ExtendedProperty('System.Volume.BitLockerProtection')
     $names = @{ 1 = 'On'; 2 = 'Off'; 3 = 'Encrypting'; 4 = 'Decrypting'; 5 = 'Suspended'; 6 = 'Locked' }
     if ($null -ne $code) { $names[[int]$code] }

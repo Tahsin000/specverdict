@@ -1,7 +1,7 @@
 [package]
 name = "specverdict"
 version = "1.0.0"
-description = "Portable Windows laptop diagnostics and buying decision tool"
+description = "Laptop diagnostics and buying decision tool"
 edition = "2024"
 
 [lib]

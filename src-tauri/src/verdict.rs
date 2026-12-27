@@ -2,7 +2,8 @@
 //!
 //! Rules: any critical check means Avoid, any warning means Negotiate. The score only
 //! counts checks that produced an answer, and unanswered ones are listed separately.
-use crate::model::{Outcome, Reading, Scan, TestResult};
+use crate::model::{NOT_APPLICABLE, Outcome, Platform, Reading, Scan, TestResult};
+use crate::report::battery_capacity;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -118,25 +119,33 @@ fn battery(scan: &Scan, checks: &mut Vec<Check>) {
             Ok(false) => {}
             Ok(true) => checks.push(health().warn(
                 "No battery detected",
-                "Windows sees no battery. It is missing, dead or disconnected: price in a new one.",
+                "The system sees no battery. It is missing, dead or disconnected: price in a new one.",
             )),
             Err(reason) => checks.push(health().unknown(reason)),
         },
         Ok(list) => {
-            let usable: Vec<_> = list.iter().filter(|b| b.design_mwh > 0 && b.full_mwh > 0).collect();
+            let usable: Vec<_> = list.iter().filter(|b| b.design > 0 && b.full > 0).collect();
             if usable.is_empty() {
                 checks.push(health().unknown("The battery does not report its capacity"));
             } else {
                 // With two batteries the weaker one decides.
                 let (percent, b) = usable
                     .iter()
-                    .map(|b| ((b.full_mwh * 100 / b.design_mwh).min(100), b))
+                    .map(|b| ((b.full * 100 / b.design).min(100), b))
                     .min_by_key(|(p, _)| *p)
                     .expect("list is not empty");
-                let detail = format!("{percent}% of original capacity ({} of {} mWh)", b.full_mwh, b.design_mwh);
+                let mut detail = match b.unit.as_str() {
+                    "%" => battery_capacity(b),
+                    _ => format!("{percent}% of original capacity ({})", battery_capacity(b)),
+                };
+                // macOS has its own judgement, for example "Fair" or "Check Battery".
+                let service = b.condition.as_ref().filter(|c| !matches!(c.as_str(), "Good" | "Normal"));
+                if let Some(condition) = service {
+                    detail.push_str(&format!(", condition: {condition}"));
+                }
                 checks.push(match percent {
-                    80.. => health().pass(detail),
-                    60..=79 => health().warn(detail, "The battery is worn. Ask for the cost of a replacement off the price."),
+                    80.. if service.is_none() => health().pass(detail),
+                    60.. => health().warn(detail, "The battery is worn. Ask for the cost of a replacement off the price."),
                     _ => health().critical(detail, "The battery is close to the end of its life and must be replaced."),
                 });
             }
@@ -157,9 +166,10 @@ fn battery(scan: &Scan, checks: &mut Vec<Check>) {
 
 fn storage(scan: &Scan, checks: &mut Vec<Check>) {
     let health = || Rule("disk", "Drive health", 15);
+    let os = scan.platform.name();
     let disks = match scan.storage.disks.get() {
         Err(reason) => return checks.push(health().unknown(reason)),
-        Ok(d) if d.is_empty() => return checks.push(health().unknown("Windows listed no internal drives")),
+        Ok(d) if d.is_empty() => return checks.push(health().unknown(&format!("{os} listed no internal drives"))),
         Ok(d) => d,
     };
 
@@ -184,9 +194,9 @@ fn storage(scan: &Scan, checks: &mut Vec<Check>) {
             "The drive has lost data before. Ask for a new drive or a price cut.",
         )
     } else if disks.iter().all(|d| d.health == "Healthy") {
-        health().pass("Windows reports every internal drive as healthy")
+        health().pass(format!("{os} reports every internal drive as healthy"))
     } else {
-        health().unknown("Windows does not know the health of every drive")
+        health().unknown(&format!("{os} does not know the health of every drive"))
     });
 
     let Some(main) = disks.iter().find(|d| d.system) else {
@@ -195,12 +205,16 @@ fn storage(scan: &Scan, checks: &mut Vec<Check>) {
     match main.kind.as_str() {
         "HDD" => checks.push(Rule("disktype", "System drive type", 6).warn(
             format!("{} is a hard disk", main.name),
-            "Windows runs from a slow hard disk. Price in an SSD.",
+            "The system runs from a slow hard disk. Price in an SSD.",
         )),
         "SSD" => checks.push(Rule("disktype", "System drive type", 6).pass(format!("{} SSD, {:.0} GB", main.bus, main.bytes as f64 / 1e9))),
         _ => checks.push(Rule("disktype", "System drive type", 6).unknown("The drive does not report its type")),
     }
 
+    // macOS never reports wear. An open check that nobody can close would only mislead.
+    if scan.platform == Platform::Mac {
+        return;
+    }
     let wear = || Rule("wear", "Drive wear", 8);
     match main.reliability.get() {
         Err(reason) => checks.push(wear().unknown(reason)),
@@ -232,7 +246,7 @@ fn platform(scan: &Scan, checks: &mut Vec<Check>) {
     let memory = gib(if installed > 0 { installed } else { scan.total_memory_bytes });
     let rule = Rule("memory", "Memory", 8);
     checks.push(if memory < 7.0 {
-        rule.warn(format!("{memory:.0} GB"), "Under 8 GB is tight for current Windows. Price in an upgrade, if the memory is not soldered.")
+        rule.warn(format!("{memory:.0} GB"), "Under 8 GB is tight for a current system. Price in an upgrade, if the memory is not soldered.")
     } else {
         rule.pass(format!("{memory:.0} GB"))
     });
@@ -269,15 +283,35 @@ fn platform(scan: &Scan, checks: &mut Vec<Check>) {
             o.signs.join(". "),
             "A company still controls this laptop and may lock it. Do not buy until the company releases it.",
         ),
-        Ok(o) if o.work_account => rule.note("A work or school account is added", "Ask the seller to remove the account and reset Windows."),
+        Ok(o) if o.work_account => rule.note("A work or school account is added", "Ask the seller to remove the account and reset the laptop."),
         Ok(_) => rule.pass("No sign of company control"),
     });
 
+    let rule = Rule("activationlock", "Activation Lock", 15);
+    checks.push(match scan.security.activation_lock.get() {
+        Err(reason) => rule.unknown(reason),
+        Ok(false) => rule.pass("Off"),
+        Ok(true) => rule.critical(
+            "On",
+            "The Mac is tied to someone's Apple Account and is useless without it. Do not pay until the seller signs out and this check passes.",
+        ),
+    });
+
+    let rule = Rule("integrity", "System Integrity Protection", 2);
+    checks.push(match scan.security.system_integrity.get() {
+        Err(reason) => rule.unknown(reason),
+        Ok(true) => rule.pass("On"),
+        Ok(false) => rule.note("Off", "A core macOS protection is turned off. Reinstall macOS after you buy."),
+    });
+
     let rule = Rule("bitlocker", "Drive encryption", 2);
-    checks.push(match scan.security.bitlocker.get().map(String::as_str) {
+    checks.push(match scan.security.encryption.get().map(String::as_str) {
         Err(reason) => rule.unknown(reason),
         Ok("Off") => rule.pass("Off"),
-        Ok(state) => rule.note(format!("BitLocker: {state}"), "Ask for the recovery key, or have the seller reset Windows in front of you."),
+        Ok(state) => rule.note(
+            format!("{}: {state}", if scan.platform == Platform::Mac { "FileVault" } else { "BitLocker" }),
+            "Have the seller erase the laptop and set it up in front of you, or ask for the recovery key.",
+        ),
     });
 
     let rule = Rule("devices", "Device faults", 8);
@@ -319,6 +353,7 @@ pub fn evaluate(scan: &Scan, tests: &[TestResult]) -> Verdict {
     battery(scan, &mut checks);
     storage(scan, &mut checks);
     platform(scan, &mut checks);
+    checks.retain(|c| !(c.status == Status::Unknown && c.detail == NOT_APPLICABLE));
     hands_on(scan, tests, &mut checks);
 
     let has = |s: Status| checks.iter().any(|c| c.status == s);
@@ -381,7 +416,7 @@ pub mod tests {
     /// A healthy laptop in the same JSON shape the probe scripts produce.
     pub fn healthy() -> Value {
         json!({
-            "scannedAt": "2026-01-01 10:00:00", "elevated": true,
+            "platform": "windows", "scannedAt": "2026-01-01 10:00:00", "elevated": true,
             "totalMemoryBytes": 16_900_000_000u64, "uptimeSeconds": 60,
             "system": {
                 "computer": ok(json!({ "manufacturer": "Dell", "model": "Latitude 7420", "sku": null })),
@@ -400,12 +435,12 @@ pub mod tests {
                 "smartPrediction": ok(json!({ "checked": 1, "failing": 0 }))
             },
             "power": {
-                "batteries": ok(json!([{ "name": null, "manufacturer": null, "chemistry": "LiP", "designMwh": 60000, "fullMwh": 54000, "cycles": 200 }])),
+                "batteries": ok(json!([{ "name": null, "manufacturer": null, "chemistry": "LiP", "design": 60000, "full": 54000, "unit": "mWh", "cycles": 200, "condition": null }])),
                 "charge": ok(json!({ "percent": 80, "onMains": true }))
             },
             "security": {
                 "tpm": ok(json!({ "present": true, "version": "2.0" })), "secureBoot": ok(json!(true)), "activated": ok(json!(true)),
-                "bitlocker": ok(json!("Off")), "ownership": ok(json!({ "signs": [], "workAccount": false }))
+                "encryption": ok(json!("Off")), "ownership": ok(json!({ "signs": [], "workAccount": false }))
             },
             "devices": { "faults": ok(json!([])), "network": ok(json!([])), "peripherals": ok(json!([])), "temperatureC": ok(json!(48.0)) }
         })
@@ -450,7 +485,7 @@ pub mod tests {
             (36000, Status::Warning, Level::Negotiate),
             (35999, Status::Critical, Level::Avoid),
         ] {
-            let v = judge("/power/batteries/value/0/fullMwh", json!(full));
+            let v = judge("/power/batteries/value/0/full", json!(full));
             assert_eq!((status(&v, "battery"), v.level), (Some(expected), level), "{full} mWh");
         }
     }
@@ -469,7 +504,7 @@ pub mod tests {
 
     #[test]
     fn battery_without_design_capacity_is_unknown() {
-        let v = judge("/power/batteries/value/0/designMwh", json!(0));
+        let v = judge("/power/batteries/value/0/design", json!(0));
         assert_eq!(status(&v, "battery"), Some(Status::Unknown));
     }
 
@@ -514,5 +549,93 @@ pub mod tests {
         assert_eq!((status(&v, "devices"), v.level), (Some(Status::Note), Level::Recommended));
         let v = judge("/devices/faults/value", json!([{ "name": "Wi-Fi", "code": 10 }]));
         assert_eq!(v.level, Level::Negotiate);
+    }
+
+    /// A healthy MacBook: Windows-only readings are absent, Mac readings are present.
+    fn mac(lock: Value) -> Verdict {
+        let mut data = healthy();
+        data["platform"] = json!("mac");
+        data["security"] = json!({
+            "encryption": ok(json!("Off")), "ownership": ok(json!({ "signs": [], "workAccount": false })),
+            "activationLock": lock, "systemIntegrity": ok(json!(true))
+        });
+        data["devices"].as_object_mut().unwrap().remove("faults");
+        data["storage"]["disks"]["value"][0]["reliability"] = json!({ "status": "unavailable", "reason": "macOS does not report this" });
+        evaluate(&serde_json::from_value(data).unwrap(), &all_tests(Outcome::Pass))
+    }
+
+    #[test]
+    fn healthy_mac_is_recommended_without_windows_checks() {
+        let v = mac(ok(json!(false)));
+        assert_eq!((v.level, v.score, v.provisional), (Level::Recommended, Some(100), false));
+        for id in ["tpm", "secureboot", "activation", "devices", "wear"] {
+            assert_eq!(status(&v, id), None, "{id}");
+        }
+        assert_eq!(status(&judge("", Value::Null), "activationlock"), None);
+    }
+
+    #[test]
+    fn activation_lock_means_avoid_and_unknown_stays_open() {
+        assert_eq!(mac(ok(json!(true))).level, Level::Avoid);
+        let v = mac(json!({ "status": "unavailable", "reason": "macOS does not report this" }));
+        assert_eq!((status(&v, "activationlock"), v.provisional), (Some(Status::Unknown), true));
+    }
+
+    #[test]
+    fn battery_marked_for_service_is_a_warning() {
+        let v = judge("/power/batteries/value/0/condition", json!("Check Battery"));
+        assert_eq!(status(&v, "battery"), Some(Status::Warning));
+    }
+
+    /// docs/scoring.md promises exact points, totals and examples. This keeps the promise.
+    #[test]
+    fn scoring_page_matches_the_code() {
+        let page = include_str!("../../docs/scoring.md");
+        for (v, total) in [(judge("", Value::Null), 160), (mac(ok(json!(false))), 144)] {
+            for c in &v.checks {
+                assert!(page.contains(&format!("| {} | {} |", c.title, c.weight)), "{} {}", c.title, c.weight);
+            }
+            assert_eq!(v.checks.iter().map(|c| c.weight).sum::<u32>(), total);
+            assert!(page.contains(&format!("**{total} points**")));
+        }
+
+        let mut tests = all_tests(Outcome::Pass);
+        tests[1].outcome = Some(Outcome::Issue);
+        let v = evaluate(&scan_with("/power/batteries/value/0/full", json!(43200)), &tests);
+        assert_eq!((v.level, v.score), (Level::Negotiate, Some(79)));
+        assert_eq!(v.checks.iter().filter(|c| c.status == Status::Warning).map(|c| c.weight).sum::<u32>(), 23);
+
+        let mut data = healthy();
+        data["power"]["batteries"]["value"][0]["full"] = json!(32400);
+        data["security"]["ownership"]["value"]["signs"] = json!(["Registered for Windows Autopilot"]);
+        let v = evaluate(&serde_json::from_value(data).unwrap(), &all_tests(Outcome::Pass));
+        assert_eq!((v.level, v.score), (Level::Avoid, Some(39)));
+        assert_eq!(v.checks.iter().filter(|c| c.status == Status::Pass).map(|c| c.weight).sum::<u32>(), 130);
+    }
+
+    #[test]
+    fn limits_from_the_scoring_page() {
+        let cases = [
+            ("/power/batteries/value/0/cycles", json!(799), "cycles", Status::Pass),
+            ("/power/batteries/value/0/cycles", json!(800), "cycles", Status::Warning),
+            ("/storage/disks/value/0/reliability/value/wearPercent", json!(49), "wear", Status::Pass),
+            ("/storage/disks/value/0/reliability/value/wearPercent", json!(50), "wear", Status::Warning),
+            ("/storage/disks/value/0/reliability/value/wearPercent", json!(90), "wear", Status::Critical),
+            ("/storage/disks/value/0/reliability/value/hours", json!(19_999), "hours", Status::Pass),
+            ("/storage/disks/value/0/reliability/value/hours", json!(20_000), "hours", Status::Warning),
+            ("/storage/disks/value/0/reliability/value/uncorrectedErrors", json!(1), "disk", Status::Warning),
+            ("/storage/disks/value/0/kind", json!("HDD"), "disktype", Status::Warning),
+            ("/system/memory/value/0/bytes", json!(8u64 << 30), "memory", Status::Pass),
+            ("/system/memory/value/0/bytes", json!(4u64 << 30), "memory", Status::Warning),
+            ("/security/tpm/value/version", json!("1.2"), "tpm", Status::Warning),
+            ("/security/secureBoot/value", json!(false), "secureboot", Status::Note),
+            ("/security/activated/value", json!(false), "activation", Status::Warning),
+            ("/security/encryption/value", json!("On"), "bitlocker", Status::Note),
+            ("/security/ownership/value/workAccount", json!(true), "ownership", Status::Note),
+        ];
+        for (pointer, value, id, expected) in cases {
+            let v = judge(pointer, value.clone());
+            assert_eq!(status(&v, id), Some(expected), "{pointer} = {value}");
+        }
     }
 }

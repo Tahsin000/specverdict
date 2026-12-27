@@ -1,5 +1,5 @@
 //! Self-contained HTML and JSON reports. The HTML version is also what gets printed.
-use crate::model::{Reading, Scan, TestResult};
+use crate::model::{Battery, NOT_APPLICABLE, Platform, Reading, Scan, TestResult};
 use crate::verdict::{Check, Level, Status, Verdict};
 use serde::Deserialize;
 use std::fmt::Write;
@@ -43,6 +43,10 @@ fn drive_size(bytes: u64) -> String {
     }
 }
 
+pub fn battery_capacity(b: &Battery) -> String {
+    if b.unit == "%" { format!("{}% of original capacity", b.full) } else { format!("{} of {} {}", b.full, b.design, b.unit) }
+}
+
 type Row = (String, String);
 
 fn row(name: &str, value: impl Into<String>) -> Row {
@@ -69,20 +73,23 @@ fn join(parts: &[Option<String>]) -> String {
 }
 
 fn specs(scan: &Scan) -> Vec<(&'static str, Vec<Row>)> {
+    let mac = scan.platform == Platform::Mac;
+    let os = scan.platform.name();
     let on = |b: &bool| if *b { "On" } else { "Off" }.to_string();
     let system = vec![
         row("Model", scan.model_name()),
         row("Serial number", scan.serial().unwrap_or("Not set by the manufacturer")),
-        show("BIOS", &scan.system.bios, |b| join(&[b.vendor.clone(), b.version.clone(), b.released.clone()])),
-        show("Windows", &scan.system.os, |o| format!("{} {}, build {}", o.name, o.version, o.build)),
+        show(if mac { "Firmware" } else { "BIOS" }, &scan.system.bios, |b| join(&[b.vendor.clone(), b.version.clone(), b.released.clone()])),
+        show(os, &scan.system.os, |o| format!("{} {}, build {}", o.name, o.version, o.build)),
         show("Processor", &scan.system.cpu, |c| {
-            format!("{}, {} cores, {} threads, {} MHz", c.name, c.cores, c.threads, c.max_mhz)
+            let speed = if c.max_mhz > 0 { format!(", {} MHz", c.max_mhz) } else { String::new() };
+            format!("{}, {} cores, {} threads{speed}", c.name, c.cores, c.threads)
         }),
     ];
     let mut memory = show_list("Memory", &scan.system.memory, |m| {
         row(
             m.slot.as_deref().unwrap_or("Module"),
-            join(&[Some(size(m.bytes)), m.kind.clone(), Some(format!("{} MHz", m.running_mhz)), m.manufacturer.clone(), m.part.clone()]),
+            join(&[Some(size(m.bytes)), m.kind.clone(), (m.running_mhz > 0).then(|| format!("{} MHz", m.running_mhz)), m.manufacturer.clone(), m.part.clone()]),
         )
     });
     memory.push(show("Slots", &scan.system.memory_slots, u32::to_string));
@@ -100,10 +107,10 @@ fn specs(scan: &Scan) -> Vec<(&'static str, Vec<Row>)> {
     }));
     let battery = show_list("Battery", &scan.power.batteries, |b| {
         let cycles = if b.cycles > 0 { format!("{} cycles", b.cycles) } else { "cycles not reported".into() };
-        row(b.name.as_deref().unwrap_or("Battery"), format!("{} of {} mWh, {cycles}", b.full_mwh, b.design_mwh))
+        row(b.name.as_deref().unwrap_or("Battery"), join(&[Some(battery_capacity(b)), Some(cycles), b.condition.as_ref().map(|c| format!("condition: {c}"))]))
     });
     let mut graphics = show_list("Graphics", &scan.graphics.adapters, |a| {
-        row("Graphics", join(&[Some(a.name.clone()), a.vram_bytes.map(|v| format!("{:.1} GB", v as f64 / 1_073_741_824.0)), Some(format!("driver {}", a.driver))]))
+        row("Graphics", join(&[Some(a.name.clone()), a.vram_bytes.map(|v| format!("{:.1} GB", v as f64 / 1_073_741_824.0)), a.driver.as_ref().map(|d| format!("driver {d}"))]))
     });
     graphics.extend(show_list("Displays", &scan.graphics.displays, |d| {
         row(
@@ -111,7 +118,7 @@ fn specs(scan: &Scan) -> Vec<(&'static str, Vec<Row>)> {
             join(&[d.name.clone(), d.inches.map(|i| format!("{i:.1} inch")), d.width.zip(d.height).map(|(w, h)| format!("{w} x {h}"))]),
         )
     }));
-    let security = vec![
+    let mut security = vec![
         show("TPM", &scan.security.tpm, |t| match (&t.version, t.present) {
             (Some(v), _) => format!("Version {v}"),
             (None, true) => "Present, version not reported".into(),
@@ -119,9 +126,13 @@ fn specs(scan: &Scan) -> Vec<(&'static str, Vec<Row>)> {
         }),
         show("Secure Boot", &scan.security.secure_boot, on),
         show("Windows activated", &scan.security.activated, |a| if *a { "Yes" } else { "No" }.into()),
-        show("BitLocker", &scan.security.bitlocker, String::clone),
+        show(if mac { "FileVault" } else { "BitLocker" }, &scan.security.encryption, String::clone),
+        show("Activation Lock", &scan.security.activation_lock, on),
+        show("System Integrity Protection", &scan.security.system_integrity, on),
         show("Company control", &scan.security.ownership, |o| if o.signs.is_empty() { "None found".into() } else { o.signs.join(". ") }),
     ];
+    let skipped = format!("Not available: {NOT_APPLICABLE}");
+    security.retain(|(_, value)| *value != skipped);
     let mut devices = show_list("Network", &scan.devices.network, |n| row(&n.kind, n.name.clone()));
     devices.extend(show_list("Peripherals", &scan.devices.peripherals, |p| row(&p.kind, p.name.clone())));
     vec![
@@ -166,10 +177,15 @@ pub fn html(scan: &Scan, verdict: &Verdict, tests: &[TestResult]) -> String {
     let mut page = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>SpecVerdict report: {model}</title><style>{STYLE}</style></head><body>\
          <header>{LOGO}<div><h1>SpecVerdict</h1><p>Laptop inspection report</p></div></header>\
-         <dl><dt>Model</dt><dd>{model}</dd><dt>Serial number</dt><dd>{serial}</dd><dt>Scanned</dt><dd>{}</dd><dt>Access</dt><dd>{}</dd></dl>\
+         <dl><dt>Model</dt><dd>{model}</dd><dt>Serial number</dt><dd>{serial}</dd><dt>Scanned</dt><dd>{}</dd><dt>{}</dt><dd>{}</dd></dl>\
          <section class=\"verdict {level}\"><h2>{}</h2><strong>{score}</strong></section>",
         escape(&scan.scanned_at),
-        if scan.elevated { "Administrator" } else { "Standard user" },
+        if scan.platform == Platform::Mac { "System" } else { "Access" },
+        match (scan.platform, scan.elevated) {
+            (Platform::Mac, _) => "macOS",
+            (_, true) => "Administrator",
+            (_, false) => "Standard user",
+        },
         verdict.label,
     );
     if verdict.provisional {
